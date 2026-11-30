@@ -9,6 +9,10 @@ the same 1 m data, so the GDAL cache stays hot); only map tiles fully covered by
 Needs R2_ENDPOINT, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_BUCKET. Resumable: bands already in R2 are skipped.
 Run (from code/): python -u g/g_tiles_nepal.py [--bands 4] [--workers 12]
 Writes <bucket>/nepal/NepalDTM_G_nepal_<k>.webp.pmtiles
+
+While the national run is still going, --per-province bagmati koshi ... writes one archive per finished province
+instead, <bucket>/<p>/NepalDTM_G_<p>.webp.pmtiles (the names the website worker falls back to). The VRT still holds
+every G tile in R2, so map tiles along a border with a finished neighbour are complete.
 """
 from __future__ import annotations
 
@@ -119,68 +123,102 @@ def render_block(xy):
     return out
 
 
+def blocks_of(keys):
+    from pyproj import Transformer
+    to_ll = Transformer.from_crs("EPSG:32645", "EPSG:4326", always_xy=True)
+    blocks, ll = set(), [180, 90, -180, -90]
+    for k in keys:
+        x0, y0, x1, y1 = core_bounds(k)
+        lon0, lat0, lon1, lat1 = to_ll.transform_bounds(x0, y0, x1, y1)
+        ll = [min(ll[0], lon0), min(ll[1], lat0), max(ll[2], lon1), max(ll[3], lat1)]
+        tx0, ty0 = lonlat_to_tile(lon0, lat1, Z0)
+        tx1, ty1 = lonlat_to_tile(lon1, lat0, Z0)
+        blocks |= {(x, y) for x in range(tx0, tx1 + 1) for y in range(ty0, ty1 + 1)}
+    return blocks, ll
+
+
+def build(c, bucket, vrt, todo, key, work, workers, bounds, name, n_keys, test=False):
+    """Render the zoom-15 blocks in todo into one PMTiles archive and upload it as key."""
+    from pmtiles.tile import Compression, TileType, zxy_to_tileid
+    from pmtiles.writer import Writer
+    lon0, lat0, lon1, lat1 = bounds
+    out = work / Path(key).name
+    n = 0
+    with open(out, "wb") as f, Pool(workers, _init, (str(vrt),)) as pool:
+        w = Writer(f)
+        for i, tiles in enumerate(pool.imap_unordered(render_block, todo, chunksize=4)):
+            for z, x, y, data in tiles:
+                w.write_tile(zxy_to_tileid(z, x, y), data); n += 1
+            if i % 500 == 0:
+                print(f"  {name}: {i:,}/{len(todo):,} blocks, {n:,} map tiles", flush=True)
+        w.finalize(
+            {"tile_type": TileType.WEBP, "tile_compression": Compression.NONE,
+             "internal_compression": Compression.GZIP, "min_zoom": Z0, "max_zoom": Z1,
+             "min_lon_e7": int(lon0 * 1e7), "min_lat_e7": int(lat0 * 1e7),
+             "max_lon_e7": int(lon1 * 1e7), "max_lat_e7": int(lat1 * 1e7),
+             "center_zoom": Z0, "center_lon_e7": int((lon0 + lon1) / 2 * 1e7),
+             "center_lat_e7": int((lat0 + lat1) / 2 * 1e7)},
+            {"name": f"NepalDTM-G 1 m, {name}",
+             "description": "Generated 1 m bare-earth DTM of Nepal, Terrarium, 0.1 m",
+             "attribution": "NepalDTM-G (generated, not measured), Achyut Paudel, CC BY 4.0", "format": "webp",
+             "encoding": "terrarium", "minzoom": Z0, "maxzoom": Z1, "g_tiles": n_keys})
+    print(f"{name}: {n:,} map tiles, {out.stat().st_size / 1e9:.1f} GB; uploading", flush=True)
+    if test:
+        print("test: not uploading", out); return
+    c.upload_file(str(out), bucket, key, ExtraArgs={"ContentType": "application/vnd.pmtiles"})
+    out.unlink()
+    print(f"{name}: uploaded {key}", flush=True)
+
+
+def exists(c, bucket, key):
+    try:
+        c.head_object(Bucket=bucket, Key=key); return True
+    except c.exceptions.ClientError:
+        return False
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--bands", type=int, default=4)
     ap.add_argument("--workers", type=int, default=12)
     ap.add_argument("--work", default="/content/nepal_tiles")
     ap.add_argument("--test", type=int, default=0, help="render only this many blocks of band 0, keep it local")
+    ap.add_argument("--per-province", nargs="+", metavar="PROVINCE",
+                    help="one archive per listed (finished) province instead of the national bands")
     a = ap.parse_args()
-    from pmtiles.tile import Compression, TileType, zxy_to_tileid
-    from pmtiles.writer import Writer
-    from pyproj import Transformer
     bucket, c = os.environ["R2_BUCKET"], s3()
     work = Path(a.work); work.mkdir(parents=True, exist_ok=True)
     keys = list_tiles(c, bucket)
     vrt = work / "nepal.vrt"
     write_vrt(keys, bucket, vrt)
-    to_ll = Transformer.from_crs("EPSG:32645", "EPSG:4326", always_xy=True)
-    blocks = set()
-    for k in keys:
-        x0, y0, x1, y1 = core_bounds(k)
-        lon0, lat0, lon1, lat1 = to_ll.transform_bounds(x0, y0, x1, y1)
-        tx0, ty0 = lonlat_to_tile(lon0, lat1, Z0)
-        tx1, ty1 = lonlat_to_tile(lon1, lat0, Z0)
-        blocks |= {(x, y) for x in range(tx0, tx1 + 1) for y in range(ty0, ty1 + 1)}
+    if a.per_province:
+        for p in (p.lower() for p in a.per_province):
+            key = f"{p}/NepalDTM_G_{p}.webp.pmtiles"
+            if exists(c, bucket, key):
+                print(f"{p}: already in R2"); continue
+            pk = [k for k in keys if k.startswith(f"{p}/tiles/")]
+            blocks, ll = blocks_of(pk)
+            print(f"{p}: {len(pk)} G tiles, {len(blocks):,} zoom-15 blocks", flush=True)
+            build(c, bucket, vrt, sorted(blocks), key, work, a.workers, ll, p.capitalize(), len(pk))
+        print("province map tiles done", flush=True)
+        return
+    blocks, _ = blocks_of(keys)
     xs = sorted({x for x, _ in blocks})
     cuts = [xs[round(i * len(xs) / a.bands)] for i in range(a.bands)] + [xs[-1] + 1]
     print(f"{len(keys)} G tiles from R2, {len(blocks):,} zoom-15 blocks, {a.bands} bands", flush=True)
+    n2 = 2 ** Z0
     for k in range(a.bands):
         key = f"nepal/NepalDTM_G_nepal_{k}.webp.pmtiles"
-        try:
-            c.head_object(Bucket=bucket, Key=key); print(f"band {k}: already in R2"); continue
-        except c.exceptions.ClientError:
-            pass
+        if exists(c, bucket, key):
+            print(f"band {k}: already in R2"); continue
         todo = sorted(b for b in blocks if cuts[k] <= b[0] < cuts[k + 1])
         if a.test:
             todo = sorted(todo, key=lambda b: (b[0] - todo[len(todo) // 2][0]) ** 2 + (b[1] - todo[len(todo) // 2][1]) ** 2)[:a.test]
-        out = work / Path(key).name
-        n, lon = 0, []
-        with open(out, "wb") as f, Pool(a.workers, _init, (str(vrt),)) as pool:
-            w = Writer(f)
-            for i, tiles in enumerate(pool.imap_unordered(render_block, todo, chunksize=4)):
-                for z, x, y, data in tiles:
-                    w.write_tile(zxy_to_tileid(z, x, y), data); n += 1
-                if i % 500 == 0:
-                    print(f"  band {k}: {i:,}/{len(todo):,} blocks, {n:,} map tiles", flush=True)
-            n2 = 2 ** Z0
-            lon0, lon1 = cuts[k] / n2 * 360 - 180, cuts[k + 1] / n2 * 360 - 180
-            w.finalize(
-                {"tile_type": TileType.WEBP, "tile_compression": Compression.NONE,
-                 "internal_compression": Compression.GZIP, "min_zoom": Z0, "max_zoom": Z1,
-                 "min_lon_e7": int(lon0 * 1e7), "min_lat_e7": int(26.3 * 1e7),
-                 "max_lon_e7": int(lon1 * 1e7), "max_lat_e7": int(30.5 * 1e7),
-                 "center_zoom": Z0, "center_lon_e7": int((lon0 + lon1) / 2 * 1e7), "center_lat_e7": int(28.2 * 1e7)},
-                {"name": f"NepalDTM-G 1 m, Nepal part {k + 1} of {a.bands}",
-                 "description": "Generated 1 m bare-earth DTM of Nepal, Terrarium, 0.1 m",
-                 "attribution": "NepalDTM-G (generated, not measured), Achyut Paudel, CC BY 4.0", "format": "webp",
-                 "encoding": "terrarium", "minzoom": Z0, "maxzoom": Z1, "g_tiles": len(keys)})
-        print(f"band {k}: {n:,} map tiles, {out.stat().st_size / 1e9:.1f} GB; uploading", flush=True)
+        bounds = (cuts[k] / n2 * 360 - 180, 26.3, cuts[k + 1] / n2 * 360 - 180, 30.5)
+        build(c, bucket, vrt, todo, key, work, a.workers, bounds, f"Nepal part {k + 1} of {a.bands}", len(keys),
+              test=bool(a.test))
         if a.test:
-            print("test: not uploading", out); return
-        c.upload_file(str(out), bucket, key, ExtraArgs={"ContentType": "application/vnd.pmtiles"})
-        out.unlink()
-        print(f"band {k}: uploaded {key}", flush=True)
+            return
     print("national map tiles done", flush=True)
 
 
