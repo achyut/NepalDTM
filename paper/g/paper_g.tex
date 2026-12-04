@@ -51,12 +51,13 @@ This manuscript is a \textbf{non-peer-reviewed preprint} submitted to EarthArXiv
 \journalnote\\[12pt]
 Code: \url{https://github.com/achyut/NepalDTM} (branch \texttt{g})\\
 Viewer: \url{https://nepaldtm.achyutpdl.com/map?v=g}\\
+Data and model (NepalDTM-G): \url{https://doi.org/10.5281/zenodo.24838009}\\
 Input model (NepalDTM v2): \url{https://doi.org/10.31223/X5B23B}; data (v2.1) \url{https://doi.org/10.5281/zenodo.24483836}\\
 NepalDTM v1: \url{https://doi.org/10.31223/X5DR5M}\\[12pt]
 Comments and feedback are welcome: \email
 \end{minipage}
 \vfill
-{\small November 2026\par}
+{\small December 2026\par}
 \end{titlepage}
 \setcounter{page}{1}
 \maketitle
@@ -73,7 +74,8 @@ sampling steps with two samples give the same result at a tenth of the cost. Aga
 test areas of Chitwan, G is 1--2\% worse than M. We show that this is a limit of the test, not of G: with the few metres
 of horizontal error of the photons, even the true 1~m surface scores worse than bicubic, so point photons can check G's
 8~m content, which equals M, but not its detail. G's detail is generated, not measured, and it is published as a
-product separate from M.
+product separate from M. G covers all of Nepal, 1{,}891 tiles of 10~km generated from M v2.1, and is published with
+the model weights at \url{https://doi.org/10.5281/zenodo.24838009}.
 \end{abstract}
 
 \noindent\textbf{Keywords:} Nepal; digital elevation model (DEM); digital terrain model (DTM); 1~m; high resolution; super-resolution; diffusion model; deep learning; lidar; Himalaya
@@ -161,7 +163,7 @@ degraded afresh with the error model of M, rotated or flipped, and the loss mini
 AdamW~\citep{loshchilov2019adamw}; an exponential moving average of the weights is used for inference. Training ran for
 150{,}000 steps on one laptop, a MacBook Pro with an Apple M4 Max (32-core GPU, 36~GB unified memory) using PyTorch~2.15
 with its Metal (MPS) backend, at about 1.3~s per step (55--80 hours). Inference runs on an NVIDIA A100 GPU with
-high system memory (Google Colab, ``High-RAM''), with the laptop for tests and part of Bagmati
+high system memory (Google Colab, ``High-RAM''), with the laptop for tests
 (Section~\ref{sec:cost}). The loss falls
 quickly over the first 2{,}000 steps and slowly thereafter (Figure~\ref{fig:loss}).
 \fig[0.3]{fig10_pipeline}{G in training (top) and inference (bottom).}{fig:pipeline}
@@ -225,26 +227,27 @@ patches against a tolerance fixed in advance (0.01~m RMSE, 0.005 slope correlati
 faster than 50 steps: fewer steps cost nothing.
 \item 10 steps $\times$ 2 samples matches 50 steps (3.4\% against 3.3\%; slope correlation 0.697 against 0.700) at 11 times
 less cost.
-\item Half precision gave identical scores; its speed-up varied between runs (none at 110{,}000 steps, 17--28\% at
-150{,}000), so it is not used.
+\item Half precision gave identical scores; its speed-up on the laptop varied between runs (none at 110{,}000 steps,
+17--28\% at 150{,}000). On the A100 the national run uses float16 autocast.
 \item Sampling noise moves scores by 0.01--0.02~m, which explains $20\times2$ scoring below $10\times2$; the small edge of
 $20\times4$ over $10\times2$ is consistent in both measures.
 \end{itemize}
-Bagmati Province (20{,}300~km$^2$) is generated with $10\times2$ in 261 tiles of 10~km, 0.73~million windows
-including the tile margins. Including reading, blending and writing, a window takes 0.14~s on an A100 with high system
-memory (batches of 32--64 windows; about 6.5 minutes per full tile) against 0.53~s on the laptop, so Bagmati needs about
-28 A100-hours, and the whole country (about 5.3~million windows) about 8.5 A100-days. Bagmati was split between the two:
-144 tiles on the A100 and 117 on the laptop, which join without seams because every window is seeded by its position on
-the national grid (the height step across a tile boundary, 0.35--0.53~m, equals the step between neighbouring pixels
-inside each tile). The remaining provinces run on the A100. Each tile needs about 10~GB of system memory at its peak,
-hence the high-memory runtime. With
-LERC compression~\citep{esri_lerc} at 1~cm maximum error, as for M, the 1~m surface takes 1.1~MB per km$^2$: about 22~GB
-for Bagmati and 160~GB for Nepal.
+All of Nepal is generated with $10\times2$ in 1{,}891 tiles of 10~km (about 5.3~million windows including the
+tile margins), from M v2.1, on one A100 (80~GB) in float16, in Colab sessions between 23~November and 2~December~2026.
+Including reading, blending and writing, a window takes about 0.07~s there (about 3~minutes per full tile, in batches
+sized to the free GPU memory) against 0.53~s on the laptop, roughly 4--5 A100-days for the country. Each finished tile
+is uploaded to object storage at once and the run resumes after a disconnect; the tiles join without seams because
+every window is seeded by its position on the national grid. An earlier Bagmati run, split between the laptop
+(117 tiles) and the A100 (144), confirmed this: the height step across a tile boundary, 0.35--0.53~m, equals the step
+between neighbouring pixels inside each tile. Each tile needs about 10~GB of system memory at its peak, hence the
+high-memory runtime. Written with LERC compression~\citep{esri_lerc} at 1~cm maximum error and internal overviews,
+the national surface takes 219~GB; the release uses a 5~cm maximum error, about 30 times below G's error against
+lidar, and no internal overviews, which halves it.
 \begin{table}[!htbp]
 \centering\small
 \caption{Sampling settings of the final model (150{,}000 steps) on 256 held-out patches. Gain is the RMSE reduction
-against bicubic (1.294~m). Speed-up is against 50 steps with four samples; A100-hours for Bagmati scale the measured
-0.14~s per window of $10\times2$.}
+against bicubic (1.294~m). Speed-up is against 50 steps with four samples; A100-hours for Bagmati scale the
+0.14~s per window of $10\times2$ measured on a 40~GB A100 in float32 (the national run, in float16 on 80~GB, was about twice as fast).}
 \label{tab:speed}
 \begin{tabular}{lrrrrr}
 \toprule
@@ -420,11 +423,10 @@ between source areas; it adds detail to the surface it is given.
 \paragraph{Training domain.} The training lidar is alpine and mid-latitude mountain terrain; Nepal's floodplains,
 terraces and the soft rock of the Churia have no counterpart in it (Section~\ref{sec:future}).
 
-\paragraph{Release.} G is first released for Bagmati Province (complete: 261 tiles) with the setting chosen in
-Section~\ref{sec:cost}, shown on
-the web map at zooms 15--17 as an option separate from the measured models. The other six provinces are being
-generated on the A100, after which the map uses national archives built across province borders. A national release
-also depends on a comparison against the 2~m composites at Langtang~\citep{shean2026langtang} and
+\paragraph{Release.} G is released for all of Nepal (1{,}891 tiles, every province) with the setting chosen in
+Section~\ref{sec:cost}, together with the model weights, at \url{https://doi.org/10.5281/zenodo.24838009}, and shown
+on the web map at zooms 15--17, from national archives built across province borders, as an option separate from the
+measured models. A next step is a comparison against the 2~m composites at Langtang~\citep{shean2026langtang} and
 Chamoli~\citep{bhushan2021chamoli}.
 
 \section{Future work: national lidar from the Survey Department}
@@ -452,7 +454,9 @@ model comparison (\texttt{g\_compare.py}) and photon tests (\texttt{g\_photon\_l
 \end{sloppypar} Input model M: NepalDTM v2~\citep{paudel2026nepaldtmv2}. The experiments here used v2.0; the national 1~m generation uses the released v2.1 data
 \url{https://doi.org/10.5281/zenodo.24483836}~\citep{paudel2026nepaldtmv21data}, which removes rings left by the
 Copernicus gap fill and lowers the held-out photon RMSE from 5.26 to 5.12~m. G test tiles:
-\url{https://nepaldtm.achyutpdl.com/map?v=g}. The model weights and the Bagmati release will be deposited on Zenodo.
+\url{https://nepaldtm.achyutpdl.com/map?v=g}. G data and model: \url{https://doi.org/10.5281/zenodo.24838009}~\citep{paudel2026nepaldtmgdata}:
+the 1~m tiles of every province as Cloud Optimized GeoTIFF, the weights \texttt{ema\_150000.pt} with a model card,
+and a tile index. Release packaging: \texttt{g\_release.py}.
 
 \FloatBarrier
 \bibliographystyle{plainnat}

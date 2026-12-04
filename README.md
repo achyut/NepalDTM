@@ -31,18 +31,23 @@ within this table only.
 - Data: Zenodo, [doi:10.5281/zenodo.24483836](https://doi.org/10.5281/zenodo.24483836) (v2.1, DEM, DTM and aux COG tiles, and
   `NepalDTM_v2.1.webp.pmtiles` for web maps); map with a version switch at https://nepaldtm.achyutpdl.com/map
 
-## NepalDTM-G: generated 1 m (experimental)
+## NepalDTM-G: generated 1 m, all of Nepal
 
-NepalDTM-G adds 1 m terrain detail to the measured v2 model with a conditional diffusion model trained on Swiss and
-US lidar, degraded with an error model fitted to v2. Every 8 x 8 m block of the 1 m output averages back to the v2
-cell, so G never changes the measured model at 8 m. **Its detail is generated, not measured.**
+NepalDTM-G adds 1 m terrain detail to the measured 8 m model (v2.1) with a conditional diffusion model trained on
+Swiss and US lidar, degraded with an error model fitted to v2. Every 8 x 8 m block of the 1 m output averages back to
+the v2.1 cell, so G never changes the measured model at 8 m. **Its detail is generated, not measured.**
 
-On two test areas in Chitwan, G keeps v2's accuracy against held-out ICESat-2 photons (floodplain 1.99 m against
-1.98 m RMSE on 117,703 photons; Churia hills 11.67 m against 11.63 m on 1,610 photons) while adding sub-8 m relief.
+On held-out lidar the 1 m RMSE is 1.250 m against 1.294 m for bicubic (3.4% lower), and slope maps match the lidar
+better (correlation 0.70 against 0.63). Against ICESat-2 photons G is 1-2% worse than v2, as any added detail is under
+the photons' few-metre horizontal error; the paper shows that even the true 1 m surface scores worse than bicubic there.
 
+- Data and model: Zenodo, [doi:10.5281/zenodo.24838009](https://doi.org/10.5281/zenodo.24838009) (1,891 tiles of
+  10 km zipped by province, COG at 1 m; weights `ema_150000.pt` with a model card)
 - Paper: [`paper/g/paper_g.pdf`](paper/g/paper_g.pdf) (source [`paper/g/paper_g.tex`](paper/g/paper_g.tex))
-- Code: [`code/g/`](code/g), run with [`code/run_g.sh`](code/run_g.sh) after the v2 build
-- Map: https://nepaldtm.achyutpdl.com/map?v=g (test area only, zooms 15 to 17)
+- Code: [`code/g/`](code/g); national run in Colab with [`colab/g_nepal_all_colab.ipynb`](colab/g_nepal_all_colab.ipynb),
+  map archives with [`colab/g_map_archives_colab.ipynb`](colab/g_map_archives_colab.ipynb), release with
+  [`colab/g_zenodo_colab.ipynb`](colab/g_zenodo_colab.ipynb)
+- Map: https://nepaldtm.achyutpdl.com/map?v=g (all of Nepal, zooms 15 to 17)
 
 ## Results
 
@@ -71,10 +76,8 @@ Then open http://127.0.0.1:8000/
 | v1.1 data: DTM, DEM and aux COG tiles (zipped by layer), WebP PMTiles, validation | [doi:10.5281/zenodo.24483831](https://doi.org/10.5281/zenodo.24483831) |
 
 Zenodo is the archived copy to download and cite. The web map and quick single-tile access stream from a mirror at
-`https://nepaldtm-data.achyutpdl.com` (v1 COGs under `cog/`, v2 under `v2/out_v2/`), e.g.
-`gdalinfo /vsicurl/https://nepaldtm-data.achyutpdl.com/cog/E0360N3072_dtm.tif`.
-The NepalDTM-G 1 m test overlay (Churia) is at
-`https://nepaldtm-data.achyutpdl.com/g/NepalDTM_G_test.webp.pmtiles`; it will be archived with the G paper.
+`https://nepaldtm-data.achyutpdl.com` (v1.1 COGs under `v1.1/out/`, v2.1 under `v2.1/out_v2/`), e.g.
+`gdalinfo /vsicurl/https://nepaldtm-data.achyutpdl.com/v2.1/out_v2/E0360N3072_dtm.tif`.
 
 Heights are metres above the EGM2008 geoid, on UTM zone 45N. Each tile has a surface file, a bare-earth file, and an error file. The code writes VRT mosaics that point at a local `out/` folder.
 
@@ -100,7 +103,7 @@ A national run downloads tens of gigabytes. Cells and tiles already on disk are 
 
 ## Citation
 
-NepalDTM-G is work in progress; the paper source is in `paper/g/`. Cite it, and the v2 model it downscales:
+The G paper source is in `paper/g/`. Cite it, and the v2 model it downscales:
 
 ```bibtex
 @misc{paudel2026nepaldtmg,
