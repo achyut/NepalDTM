@@ -2,7 +2,7 @@
 // the mask that hides everything outside Nepal, and point elevation read from the tiles.
 // Expects the maplibregl global from its script tag.
 
-import {TILE_MAX_ZOOM, TILE_SIZE, heightSource, locate} from './dem.js';
+import {LEVELS, TILE_MAX_ZOOM, TILE_SIZE, heightSource, locate, terrarium} from './dem.js';
 import {stopsFor} from './palettes.js';
 
 export {TILE_MAX_ZOOM}; // highest zoom in the archive, about 8.4 m per pixel over Nepal
@@ -11,20 +11,22 @@ export const DATA_URL = 'https://nepaldtm-data.achyutpdl.com';
 // Releases of the model, newest first; ?v= picks one, no ?v= is the newest. 1.1 and 2.1 (Nov 2026) are 1.0
 // and 2.0 with the Copernicus gap fill fixed (it left rings round small stereo patches); 2.x has stereo strips
 // jointly adjusted to ICESat-2 photons. Each has its own tile path behind the worker and its own 8 m COGs.
-// ?v=1 and ?v=2 keep meaning 1.0 and 2.0, as in links already shared.
+// 1.0 and 2.0 are retired; ?v=1 and ?v=2 in links already shared open 1.1 and 2.1.
 export const VERSIONS = {
     '2.1': {label: 'v2.1', date: 'Nov 2026', tiles: '/tiles/v2.1', cog: `${DATA_URL}/v2.1/out_v2`},
     '1.1': {label: 'v1.1', date: 'Nov 2026', tiles: '/tiles/v1.1', cog: `${DATA_URL}/v1.1/out`},
-    '2.0': {label: 'v2.0', date: 'Nov 2026', tiles: '/tiles/v2', cog: `${DATA_URL}/v2/out_v2`},
-    '1.0': {label: 'v1.0', date: 'Oct 2026', tiles: '/tiles', cog: `${DATA_URL}/cog`},
-    // G: v2.1 everywhere, plus generated 1 m detail (zooms 15-17) over the provinces generated so far.
-    // Generated, not measured.
-    g: {label: 'NepalDTM-G 1 m', date: 'Nov 2026', tiles: '/tiles/v2.1', cog: `${DATA_URL}/v2.1/out_v2`,
-        detail: '/tiles/g', detailBounds: [80.0, 26.3, 88.3, 30.5]},
+    // G: one terrain from the worker, v2.1 to zoom 14 and the generated 1 m surface at 15-17 (generated, not
+    // measured). Where G has no tile, and past zoom 17 up to 20, tiles are interpolated from the coarser ones.
+    g: {label: 'NepalDTM-G 1 m', date: 'Dec 2026', tiles: '/tiles/gm', cog: `${DATA_URL}/v2.1/out_v2`,
+        levels: {data: 17, fill: TILE_MAX_ZOOM}, viewZoom: 20},
 };
 const V = new URLSearchParams(location.search).get('v');
-export const VERSION = {1: '1.0', 2: '2.0'}[V] ?? (V in VERSIONS ? V : '2.1');
+export const VERSION = {1: '1.1', 2: '2.1', '1.0': '1.1', '2.0': '2.1'}[V] ?? (V in VERSIONS ? V : '2.1');
 export const COG_URL = VERSIONS[VERSION].cog;
+// Real tiles go to DATA_ZOOM; the map interpolates to VIEW_ZOOM (14 and 14 for the 8 m releases).
+export const VERSION_LEVELS = VERSIONS[VERSION].levels ?? LEVELS;
+export const DATA_ZOOM = VERSION_LEVELS.data;
+export const VIEW_ZOOM = VERSIONS[VERSION].viewZoom ?? TILE_MAX_ZOOM;
 // Tiles come from this site's own worker, which reads the archive in R2 and lets Cloudflare cache each tile
 // at the edge. Reading byte ranges from the 3 GB archive missed that cache on every single tile.
 export const TILE_URL = `${VERSIONS[VERSION].tiles}/{z}/{x}/{y}.webp`;
@@ -50,9 +52,21 @@ function flat() {
     return flatTile;
 }
 
+// A tile past the data, or one G is missing, is interpolated (dem.js) and handed over as a lossless PNG.
+async function made(z, x, y) {
+    const h = await tileHeights(z, x, y);
+    if (!h) return flat();
+    const c = new OffscreenCanvas(TILE_SIZE, TILE_SIZE);
+    c.getContext('2d').putImageData(new ImageData(terrarium(h), TILE_SIZE, TILE_SIZE), 0, 0);
+    return (await c.convertToBlob({type: 'image/png'})).arrayBuffer();
+}
+
 maplibregl.addProtocol('terrain', async (params, abort) => {
-    const r = await fetch(params.url.replace(/^terrain:\/\//, ''), {signal: abort.signal});
-    if (r.status === 404) return {data: await flat()};
+    const url = params.url.replace(/^terrain:\/\//, '');
+    const [z, x, y] = url.match(/(\d+)\/(\d+)\/(\d+)\.webp$/).slice(1).map(Number);
+    if (z > DATA_ZOOM) return {data: await made(z, x, y)};
+    const r = await fetch(url, {signal: abort.signal});
+    if (r.status === 404) return {data: z > VERSION_LEVELS.fill ? await made(z, x, y) : await flat()};
     if (!r.ok) throw new Error(`tile ${r.status}`);
     return {data: await r.arrayBuffer()};
 });
@@ -154,18 +168,16 @@ export function terrainStyle(nepal, {exaggeration = 1.5, theme = THEMES.light, p
                                      neighbours = null} = {}) {
     const {outside, border} = theme;
     const dem = {type: 'raster-dem', tiles: [`terrain://${TILE_URL}`], tileSize: TILE_SIZE, encoding: 'terrarium',
-                 minzoom: 5, maxzoom: TILE_MAX_ZOOM, bounds: [79.79, 26.08, 88.3, 30.81]};
+                 minzoom: 5, maxzoom: VIEW_ZOOM, bounds: [79.79, 26.08, 88.3, 30.81]};
     return {
         version: 8,
         transition: {duration: 0, delay: 0},
         sources: {
-            terrain: {...dem},
+            terrain: {...dem, maxzoom: DATA_ZOOM},  // the 3D mesh needs no more than the real data
             relief: {...dem},
             nepal: {type: 'geojson', data: nepal},
             mask: {type: 'geojson', data: outsideMask(nepal)},
             ...(neighbours ? {neighbours: {type: 'geojson', data: neighbours}} : {}),
-            ...(VERSIONS[VERSION].detail ? {gdetail: {type: 'raster-dem', tiles: [`terrain://${VERSIONS[VERSION].detail}/{z}/{x}/{y}.webp`],
-                tileSize: TILE_SIZE, encoding: 'terrarium', minzoom: 15, maxzoom: 17, bounds: VERSIONS[VERSION].detailBounds}} : {}),
         },
         layers: [
             {id: 'background', type: 'background', paint: {'background-color': outside}},
@@ -177,11 +189,6 @@ export function terrainStyle(nepal, {exaggeration = 1.5, theme = THEMES.light, p
                      'hillshade-shadow-color': 'rgb(64, 82, 104)', 'hillshade-highlight-color': 'rgb(255, 249, 214)',
                      'hillshade-accent-color': 'rgb(88, 102, 118)', 'hillshade-illumination-direction': 315,
                      'hillshade-illumination-anchor': 'map'}},
-            // G test: shading from the generated 1 m surface, over the test boxes only, once the 8 m tiles run out.
-            ...(VERSIONS[VERSION].detail ? [{id: 'g-hillshade', type: 'hillshade', source: 'gdetail', minzoom: 14.5,
-             paint: {'hillshade-exaggeration': 0.35, 'hillshade-shadow-color': 'rgb(64, 82, 104)',
-                     'hillshade-highlight-color': 'rgb(255, 249, 214)', 'hillshade-accent-color': 'rgb(88, 102, 118)',
-                     'hillshade-illumination-direction': 315, 'hillshade-illumination-anchor': 'map'}}] : []),
             {id: 'mask', type: 'fill', source: 'mask', paint: {'fill-color': outside}},
             // Drawn over the mask, which has just painted everything outside Nepal flat.
             ...(neighbours ? [
@@ -199,10 +206,10 @@ export function terrainStyle(nepal, {exaggeration = 1.5, theme = THEMES.light, p
 }
 
 // Decoded heights, shared by the hover readout, the profile tool and slope/aspect/roughness under the cursor.
-export const tileHeights = heightSource(tileUrl);
+export const tileHeights = heightSource(tileUrl, 400, VERSION_LEVELS);
 
-export async function elevationAt(lng, lat, zoom = TILE_MAX_ZOOM) {
-    const {z, x, y, px, py} = locate(lng, lat, zoom);
+export async function elevationAt(lng, lat, zoom = DATA_ZOOM) {
+    const {z, x, y, px, py} = locate(lng, lat, zoom, DATA_ZOOM);
     const h = await tileHeights(z, x, y);
     return h ? h[py * TILE_SIZE + px] : null;
 }

@@ -5,7 +5,7 @@
 // parent go to the same worker, so its cache of decoded heights is reused.
 
 import {DERIVED, SHADE_ALT, TILE_SIZE, aspectColor, compass, derivedAt as derivedAtWith, horn, sunPosition, swissWeights} from './dem.js';
-import {VERSION, VERSIONS, tileHeights} from './terrain.js';
+import {DATA_ZOOM, VERSION, VERSIONS, VERSION_LEVELS, VIEW_ZOOM, tileHeights} from './terrain.js';
 
 export {DERIVED, SHADE_ALT, aspectColor, compass, horn, sunPosition, swissWeights};
 
@@ -16,7 +16,7 @@ let nextId = 1;
 
 const workers = Array.from({length: SIZE}, () => {
     const w = new Worker(new URL('./derive-worker.js', import.meta.url), {type: 'module'});
-    w.postMessage({type: 'init', origin: location.origin, tiles: VERSIONS[VERSION].tiles});
+    w.postMessage({type: 'init', origin: location.origin, tiles: VERSIONS[VERSION].tiles, levels: VERSION_LEVELS});
     w.job = null;
     w.lastKey = '';
     w.onmessage = ({data}) => {
@@ -67,8 +67,8 @@ maplibregl.addProtocol('derive', (params, abort) => new Promise((resolve, reject
 
 // Raster source for one measure.
 export function derivedSource(kind, bounds, query = '') {
-    return {type: 'raster', tiles: [`derive://${kind}/{z}/{x}/{y}${query}`], tileSize: TILE_SIZE, minzoom: 5, maxzoom: 14, bounds};
+    return {type: 'raster', tiles: [`derive://${kind}/{z}/{x}/{y}${query}`], tileSize: TILE_SIZE, minzoom: 5, maxzoom: VIEW_ZOOM, bounds};
 }
 
 // The measure under a point (for the hover readout), computed on the page from the cached tiles.
-export const derivedAt = (kind, lng, lat, zoom) => derivedAtWith(tileHeights, kind, lng, lat, zoom);
+export const derivedAt = (kind, lng, lat, zoom) => derivedAtWith(tileHeights, kind, lng, lat, zoom, DATA_ZOOM);

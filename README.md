@@ -45,7 +45,7 @@ The tiles are in the `nepal-dem-8m` R2 bucket, served at `nepaldtm-data.achyutpd
 
 Zenodo is the archived copy to download and cite. The web map and quick single-tile access stream from a mirror at
 `https://nepaldtm-data.achyutpdl.com` (v1 COGs under `cog/`, v2 under `v2/out_v2/`), e.g.
-`gdalinfo /vsicurl/https://nepaldtm-data.achyutpdl.com/cog/E0360N3072_dtm.tif`.
+`gdalinfo /vsicurl/https://nepaldtm-data.achyutpdl.com/v2.1/out_v2/E0360N3072_dtm.tif`.
 
 Heights are metres above the EGM2008 geoid, on UTM zone 45N. Each tile has a surface file, a bare-earth file, and an error file. The code writes VRT mosaics that point at a local `out/` folder.
 

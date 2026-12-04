@@ -17,47 +17,125 @@ const N = TILE_SIZE;
 // Heights from the Terrarium tiles: height = R * 256 + G + B / 256 - 32768. Each tile decodes to 256 x 256
 // heights, row by row from the north-west corner, or null where there is no terrain.
 // `tileUrl(z, x, y)` gives the address; the worker answers 404 where the archive has no tile.
+//
+// `levels` says which zooms hold real data: `data` is the finest, and a tile missing above `fill` (G where the
+// 1 m model has no tile, along the border) is made from its parent. Tiles past `data` are made the same way
+// from the tile at `data`. Both are bicubic interpolation of the coarser heights: smoother than stretching the
+// pixels, but no new detail.
+export const LEVELS = {data: TILE_MAX_ZOOM, fill: Infinity};
+
+const decode = async blob => {
+    const bmp = await createImageBitmap(blob, {premultiplyAlpha: 'none', colorSpaceConversion: 'none'});
+    const ctx = new OffscreenCanvas(bmp.width, bmp.height).getContext('2d', {willReadFrequently: true});
+    ctx.drawImage(bmp, 0, 0);
+    const d = ctx.getImageData(0, 0, bmp.width, bmp.height).data;
+    const h = new Float32Array(bmp.width * bmp.height);
+    for (let i = 0; i < h.length; i++) h[i] = d[4 * i] * 256 + d[4 * i + 1] + d[4 * i + 2] / 256 - 32768;
+    return h;
+};
+
+// Heights back to Terrarium RGBA (exact to 1/256 m), for MapLibre and the graphics card.
+export function terrarium(h) {
+    const rgba = new Uint8ClampedArray(h.length * 4);
+    for (let i = 0; i < h.length; i++) {
+        const e = h[i] + 32768, r = Math.floor(e / 256), g = Math.floor(e) - r * 256;
+        rgba[4 * i] = r; rgba[4 * i + 1] = g; rgba[4 * i + 2] = Math.floor((e - Math.floor(e)) * 256); rgba[4 * i + 3] = 255;
+    }
+    return rgba;
+}
+
+// Catmull-Rom weights for the four samples around each output pixel of a tile k times finer than its source.
+function cubicTaps(offset, k) {
+    const i0 = new Int32Array(N), w = new Float32Array(4 * N);
+    for (let p = 0; p < N; p++) {
+        const u = (offset + p + 0.5) / k - 0.5, iu = Math.floor(u), t = u - iu;
+        i0[p] = iu - 1;
+        const t2 = t * t, t3 = t2 * t;
+        w[4 * p] = -0.5 * t3 + t2 - 0.5 * t;
+        w[4 * p + 1] = 1.5 * t3 - 2.5 * t2 + 1;
+        w[4 * p + 2] = -1.5 * t3 + 2 * t2 + 0.5 * t;
+        w[4 * p + 3] = 0.5 * t3 - 0.5 * t2;
+    }
+    return {i0, w};
+}
+
+// Tile z/x/y by bicubic interpolation of the tile at zoom za that contains it (and its neighbours, so tile
+// edges join). Null where the coarser tile has no terrain.
+async function upsample(tileHeights, z, x, y, za) {
+    const k = 2 ** (z - za), xa = Math.floor(x / k), ya = Math.floor(y / k);
+    const around = await Promise.all([-1, 0, 1].flatMap(dy => [-1, 0, 1].map(dx => tileHeights(za, xa + dx, ya + dy))));
+    const c = around[4];
+    if (!c) return null;
+    // A sample from the 3 x 3 block, -N..2N-1 on each axis; a missing neighbour repeats the centre's edge.
+    const at = (ix, iy) => {
+        const tx = ix < 0 ? 0 : ix >= N ? 2 : 1, ty = iy < 0 ? 0 : iy >= N ? 2 : 1, t = around[ty * 3 + tx];
+        if (t) return t[(iy - (ty - 1) * N) * N + ix - (tx - 1) * N];
+        return c[Math.min(N - 1, Math.max(0, iy)) * N + Math.min(N - 1, Math.max(0, ix))];
+    };
+    const cx = cubicTaps((x - xa * k) * N, k), cy = cubicTaps((y - ya * k) * N, k);
+    const out = new Float32Array(N * N), row = new Float32Array(4 * N);
+    for (let py = 0; py < N; py++) {
+        const iy = cy.i0[py];
+        for (let px = 0; px < N; px++) {
+            const ix = cx.i0[px];
+            for (let j = 0; j < 4; j++) {
+                row[j] = cx.w[4 * px] * at(ix, iy + j) + cx.w[4 * px + 1] * at(ix + 1, iy + j)
+                    + cx.w[4 * px + 2] * at(ix + 2, iy + j) + cx.w[4 * px + 3] * at(ix + 3, iy + j);
+            }
+            out[py * N + px] = cy.w[4 * py] * row[0] + cy.w[4 * py + 1] * row[1] + cy.w[4 * py + 2] * row[2] + cy.w[4 * py + 3] * row[3];
+        }
+    }
+    return out;
+}
+
 // The tiles as images, for uploading straight to the graphics card: no canvas readback, and the browser
-// decodes the WebP itself. Returns null where there is no tile.
-export function bitmapSource(tileUrl, keep = 400) {
+// decodes the WebP itself. Tiles made by interpolation come from `tileHeights`. Returns null where there is no tile.
+export function bitmapSource(tileUrl, keep = 400, levels = LEVELS, tileHeights = null) {
     const cache = new Map();
+    const made = async (z, x, y) => {
+        const h = tileHeights && await tileHeights(z, x, y);
+        return h ? createImageBitmap(new ImageData(terrarium(h), N, N), {premultiplyAlpha: 'none', colorSpaceConversion: 'none'}) : null;
+    };
     return function tileBitmap(z, x, y) {
         const key = `${z}/${x}/${y}`;
         if (!cache.has(key)) {
             if (cache.size > keep) cache.delete(cache.keys().next().value);
-            cache.set(key, fetch(tileUrl(z, x, y)).then(async r => {
-                if (!r.ok) return null;
-                return createImageBitmap(await r.blob(), {premultiplyAlpha: 'none', colorSpaceConversion: 'none'});
-            }).catch(() => null));
+            cache.set(key, (async () => {
+                if (z <= levels.data) {
+                    const r = await fetch(tileUrl(z, x, y));
+                    if (r.ok) return createImageBitmap(await r.blob(), {premultiplyAlpha: 'none', colorSpaceConversion: 'none'});
+                    if (z <= levels.fill) return null;
+                }
+                return made(z, x, y);
+            })().catch(() => null));
         }
         return cache.get(key);
     };
 }
 
-export function heightSource(tileUrl, keep = 400) {
+export function heightSource(tileUrl, keep = 400, levels = LEVELS) {
     const cache = new Map();
     return function tileHeights(z, x, y) {
         const key = `${z}/${x}/${y}`;
         if (!cache.has(key)) {
             if (cache.size > keep) cache.delete(cache.keys().next().value);
-            cache.set(key, fetch(tileUrl(z, x, y)).then(async r => {
-                if (!r.ok) return null;
-                const bmp = await createImageBitmap(await r.blob(), {premultiplyAlpha: 'none', colorSpaceConversion: 'none'});
-                const ctx = new OffscreenCanvas(bmp.width, bmp.height).getContext('2d', {willReadFrequently: true});
-                ctx.drawImage(bmp, 0, 0);
-                const d = ctx.getImageData(0, 0, bmp.width, bmp.height).data;
-                const h = new Float32Array(bmp.width * bmp.height);
-                for (let i = 0; i < h.length; i++) h[i] = d[4 * i] * 256 + d[4 * i + 1] + d[4 * i + 2] / 256 - 32768;
-                return h;
-            }).catch(() => null));
+            cache.set(key, (async () => {
+                if (z <= levels.data) {
+                    const r = await fetch(tileUrl(z, x, y));
+                    if (r.ok) return decode(await r.blob());
+                    if (z <= levels.fill) return null;
+                    return upsample(tileHeights, z, x, y, z - 1);
+                }
+                return upsample(tileHeights, z, x, y, levels.data);
+            })().catch(() => null));
         }
         return cache.get(key);
     };
 }
 
-// The tile and pixel under a point at zoom z.
-export function locate(lng, lat, zoom) {
-    const z = Math.max(5, Math.min(TILE_MAX_ZOOM, Math.round(zoom)));
+// The tile and pixel under a point at zoom z (no finer than maxZoom).
+export function locate(lng, lat, zoom, maxZoom = TILE_MAX_ZOOM) {
+    const z = Math.max(5, Math.min(maxZoom, Math.round(zoom)));
     const n = 2 ** z, lr = lat * Math.PI / 180;
     const xf = (lng + 180) / 360 * n;
     const yf = (1 - Math.log(Math.tan(lr) + 1 / Math.cos(lr)) / Math.PI) / 2 * n;
@@ -191,8 +269,8 @@ export async function renderDerived(tileHeights, kind, z, x, y, theme, palette =
 }
 
 // The measure under a point, from the tile at the given zoom: {slope, aspect} or {roughness}.
-export async function derivedAt(tileHeights, kind, lng, lat, zoom) {
-    const {z, x, y, px, py} = locate(lng, lat, zoom);
+export async function derivedAt(tileHeights, kind, lng, lat, zoom, maxZoom = TILE_MAX_ZOOM) {
+    const {z, x, y, px, py} = locate(lng, lat, zoom, maxZoom);
     const P = await padded(tileHeights, z, x, y);
     if (!P) return null;
     const w = window3(P, px, py);

@@ -18,8 +18,8 @@ const neighbours = (z, x, y) =>
 self.onmessage = async ({data: m}) => {
     if (m.type === 'init') {
         const url = (z, x, y) => `${m.origin}${m.tiles ?? '/tiles'}/${z}/${x}/${y}.webp`;
-        tileHeights = heightSource(url, 500);
-        tileBitmap = bitmapSource(url, 500);
+        tileHeights = heightSource(url, 500, m.levels);
+        tileBitmap = bitmapSource(url, 500, m.levels, tileHeights);
         gpu = initGpu();
         return;
     }

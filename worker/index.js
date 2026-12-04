@@ -1,4 +1,4 @@
-// Serves the terrain tiles at /tiles/{z}/{x}/{y}.webp (v1.0), /tiles/<v>/{z}/{x}/{y}.webp (v1.1, v2 = v2.0, v2.1, g), and everything
+// Serves the terrain tiles at /tiles/<v>/{z}/{x}/{y}.webp (v1.1, v2.1, g; the old v1 and v2 paths read 1.1 and 2.1), and everything
 // else from the built site.
 //
 // The map used to read byte ranges out of the 3 GB PMTiles archive directly. Cloudflare will not hold ranges
@@ -11,16 +11,20 @@
 import { PMTiles } from "pmtiles";
 
 // One archive per release, all in the same bucket. A corrected release gets new keys and a new tile path, so
-// tiles cached as immutable under the old path are never served in its place.
-const ARCHIVES = { "1": "NepalDTM.webp.pmtiles", "v1.1": "v1.1/NepalDTM_v1.1.webp.pmtiles",
-  "v2": "v2/NepalDTM_v2.webp.pmtiles", "v2.1": "v2.1/NepalDTM_v2.1.webp.pmtiles" };
+// tiles cached as immutable under the old path are never served in its place. 1.0 and 2.0 are retired: their
+// paths (/tiles/{z}/... and /tiles/v2/...) now read 1.1 and 2.1, so maps embedded with them keep working.
+const V11 = "v1.1/NepalDTM_v1.1.webp.pmtiles", V21 = "v2.1/NepalDTM_v2.1.webp.pmtiles";
+const ARCHIVES = { "1": V11, "v1.1": V11, "v2": V21, "v2.1": V21 };
 // NepalDTM-G 1 m in bucket nepaldtm-g-1m: the national archives (four longitude bands, built across province
 // borders) come first; the per-province archives fill in until they exist. A tile is served from the first archive
 // whose bounds hold it and that has it; archives not built yet are skipped.
 const G_ARCHIVES = [0, 1, 2, 3].map((k) => `nepal/NepalDTM_G_nepal_${k}.webp.pmtiles`).concat(
   ["bagmati", "koshi", "madhesh", "gandaki", "lumbini", "karnali", "sudurpashchim"].map(
     (p) => `${p}/NepalDTM_G_${p}.webp.pmtiles`));
-const TILE_PATH = /^\/tiles\/(?:(v1\.1|v2\.1|v2|g)\/)?(\d+)\/(\d+)\/(\d+)\.webp$/;
+const TILE_PATH = /^\/tiles\/(?:(v1\.1|v2\.1|v2|gm|g)\/)?(\d+)\/(\d+)\/(\d+)\.webp$/;
+// gm: the G view's one terrain, v2.1 to zoom 14 and NepalDTM-G 1 m at 15-17 (404 where G has none; the page then
+// interpolates from the zoom below).
+const G_FROM = 15;
 const IMMUTABLE = "public, max-age=31536000, immutable";
 
 // One R2 object, read in ranges. The archive's own directories are small and the PMTiles client keeps them,
@@ -97,7 +101,9 @@ export default {
     const version = which ?? "1";
     let response;
     try {
-      const result = version === "g" ? await gTile(env, Number(z), Number(x), Number(y))
+      const gm = version === "gm" && Number(z) >= G_FROM;
+      const result = version === "g" || gm ? await gTile(env, Number(z), Number(x), Number(y))
+        : version === "gm" ? await open(env, "v2.1").getZxy(Number(z), Number(x), Number(y))
         : await open(env, version).getZxy(Number(z), Number(x), Number(y));
       // Tiles are left out where there is no terrain. A 404 says so and, unlike a 204, the cache will hold
       // it, so the empty ground around Nepal costs one lookup rather than one per visit.
