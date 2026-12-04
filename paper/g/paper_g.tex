@@ -429,6 +429,18 @@ on the web map at zooms 15--17, from national archives built across province bor
 measured models. A next step is a comparison against the 2~m composites at Langtang~\citep{shean2026langtang} and
 Chamoli~\citep{bhushan2021chamoli}.
 
+\paragraph{On the web map.} Web maps cut terrain into a pyramid of 256-pixel tiles, one level per zoom, and each
+level is best drawn from the finest data that covers it. G is served that way as one terrain: M v2.1 up to zoom~14
+(8.4~m pixels over Nepal) and G at zooms 15--17, zoom~17 being 1.06~m per pixel, the resolution of G. The two join
+without a step because G averages to M at 8~m. Heights are stored as lossless WebP Terrarium tiles at 0.1~m in
+four PMTiles archives (102~GB for zooms 15--17), and every view, from colour relief and hillshade to slope,
+roughness and the height readout, is computed in the browser from the same height tiles, so all of them show
+1~m detail rather than only a shaded overlay. Beyond zoom~17, up to zoom~20 (0.13~m pixels), and where G has no
+tile along the border, the browser makes the tile itself by bicubic (Catmull--Rom) interpolation of the coarser
+heights, using the neighbouring tiles so that tile edges join. This smooths the display but adds no information,
+and the map says so; storing the same interpolation as tiles to zoom~22 (3~cm) would take on the order of
+100~TB, since each zoom holds four times as many tiles as the one below.
+
 \section{Future work: national lidar from the Survey Department}
 \label{sec:future}
 The Survey Department of Nepal has flown airborne lidar over about 20{,}000~km$^2$ of the western Terai and Chure, from
