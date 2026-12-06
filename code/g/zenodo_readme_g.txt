@@ -7,8 +7,9 @@ Overview
 
 NepalDTM-G is a 1 m bare-earth digital terrain model (DTM) of all of Nepal, released in December 2026. It is generated, not measured: a conditional diffusion model trained on airborne lidar (swissALTI3D, USGS 3DEP) adds 1 m terrain detail to the measured 8 m NepalDTM v2.1 DTM (https://doi.org/10.5281/zenodo.24483836). Every 8 x 8 m block of G averages back to v2.1 (to within 1.5 mm), so G keeps the accuracy of the 8 m model and adds plausible detail inside each cell. Use it where a 1 m surface helps (hillshade, drainage, slope, visual analysis); do not read the added detail as surveyed terrain.
 
-- Coverage: all of Nepal, 1,891 tiles of 10 x 10 km, grouped by province.
-- Model weights: ema_150000.pt (14.0 M parameter U-Net), with a model card.
+- Coverage: all of Nepal, 1,891 tiles of 10 x 10 km (217 GB), grouped by province.
+- Tiles: download from https://nepaldtm.achyutpdl.com/data/g/ (listed in tiles.csv; too large for this record).
+- Model weights: ema_150000.pt (14.0 M parameter U-Net), with a model card, in this record.
 - Interactive map (choose NepalDTM-G and zoom past 15): https://nepaldtm.achyutpdl.com/map?v=g
 - Code: https://github.com/achyut/NepalDTM (branch g; code/g/g_model.py, code/g/g_region.py)
 
@@ -16,13 +17,20 @@ What is in this record
 
 | File | Content |
 |---|---|
-| NepalDTM_G_<province>_1m.zip | The province's 10 km tiles, Cloud Optimized GeoTIFF, one per tile (G_rrr_ccc.tif), with SHA256SUMS |
 | ema_150000.pt | Model weights (EMA after 150,000 steps) |
 | MODEL_CARD.md | Architecture, training data, sampling settings and scores |
-| tiles.csv | Every tile: name, province, bounds in EPSG:32645 |
+| model.sha256 | SHA-256 of the weights |
+| tiles.csv | Every tile: name, province, bounds in EPSG:32645, size in bytes, download URL |
+| NepalDTM_G_1m.vrt | All of Nepal as one raster (GDAL VRT) that reads the tiles over HTTP |
 | README.txt | Short guide to the files |
 
-Provinces: Koshi, Madhesh, Bagmati, Gandaki, Lumbini, Karnali, Sudurpashchim.
+The tiles themselves (217 GB) are served from Cloudflare R2, not stored in this record:
+
+- One tile: https://nepaldtm.achyutpdl.com/data/g/<province>/G_rrr_ccc.tif (the url column of tiles.csv)
+- Index: https://nepaldtm.achyutpdl.com/data/g/tiles.csv
+- All of Nepal: https://nepaldtm.achyutpdl.com/data/g/NepalDTM_G_1m.vrt
+
+Provinces: koshi, madhesh, bagmati, gandaki, lumbini, karnali, sudurpashchim.
 
 Method
 
@@ -44,8 +52,13 @@ Grid and format
 
 - 1 m pixels, UTM zone 45N (EPSG:32645). Heights in metres above the EGM2008 geoid, float32, nodata NaN.
 - Tiles are 9,984 x 9,984 px (9.984 km) on the NepalDTM national grid. G_rrr_ccc: row rrr and column ccc from the grid origin (easting -192,000 m, northing 3,408,000 m), so a tile's upper-left corner is easting -192000 + 9984 * ccc, northing 3408000 - 9984 * rrr.
-- Compression: LERC + Deflate with at most 5 cm height error (about 30 times smaller than the model's 1.25 m error), no internal overviews (run gdaladdo for fast zoomed-out viewing). Needs GDAL built with LERC (any recent QGIS, rasterio or conda GDAL).
-- Example: unzip the provinces you need, then gdalbuildvrt nepal_g_1m.vrt *.tif.
+- Format: Cloud Optimized GeoTIFF, 512 px blocks, LERC + Deflate with at most 5 cm height error (at least 25 times smaller than the model's 1.25 m error). Needs GDAL built with LERC (any recent QGIS, rasterio, or the GDAL in conda-forge).
+- The server answers byte-range requests, so a tile or the VRT can be read in place without downloading it all:
+  gdalinfo /vsicurl/https://nepaldtm.achyutpdl.com/data/g/NepalDTM_G_1m.vrt
+  gdal_translate -projwin 250000 3066000 255000 3061000 /vsicurl/https://nepaldtm.achyutpdl.com/data/g/NepalDTM_G_1m.vrt chitwan.tif
+  In QGIS: Layer > Add Raster Layer > Protocol: HTTP(S), with the VRT or a tile URL.
+- Download a whole province: the url column of tiles.csv, for example
+  awk -F, '$2=="bagmati"{print $9}' tiles.csv | xargs -n1 curl -O
 
 How to cite
 

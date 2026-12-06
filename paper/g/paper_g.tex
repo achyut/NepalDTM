@@ -241,8 +241,8 @@ every window is seeded by its position on the national grid. An earlier Bagmati 
 (117 tiles) and the A100 (144), confirmed this: the height step across a tile boundary, 0.35--0.53~m, equals the step
 between neighbouring pixels inside each tile. Each tile needs about 10~GB of system memory at its peak, hence the
 high-memory runtime. Written with LERC compression~\citep{esri_lerc} at 1~cm maximum error and internal overviews,
-the national surface takes 219~GB; the release uses a 5~cm maximum error, about 30 times below G's error against
-lidar, and no internal overviews, which halves it.
+the national surface takes 217~GB. LERC keeps every height within 1~cm of the model output (5~cm in 38 tiles
+rewritten in a trial of a smaller release format), far below G's 1.25~m error against lidar.
 \begin{table}[!htbp]
 \centering\small
 \caption{Sampling settings of the final model (150{,}000 steps) on 256 held-out patches. Gain is the RMSE reduction
@@ -424,7 +424,8 @@ between source areas; it adds detail to the surface it is given.
 terraces and the soft rock of the Churia have no counterpart in it (Section~\ref{sec:future}).
 
 \paragraph{Release.} G is released for all of Nepal (1{,}891 tiles, every province) with the setting chosen in
-Section~\ref{sec:cost}, together with the model weights, at \url{https://doi.org/10.5281/zenodo.24838009}, and shown
+Section~\ref{sec:cost}, with the model weights archived at \url{https://doi.org/10.5281/zenodo.24838009} and the tiles served for
+download and in-place reading from object storage (Section~\ref{sec:data}), and shown
 on the web map at zooms 15--17, from national archives built across province borders, as an option separate from the
 measured models. A next step is a comparison against the 2~m composites at Langtang~\citep{shean2026langtang} and
 Chamoli~\citep{bhushan2021chamoli}.
@@ -457,7 +458,7 @@ Churia box), where ICESat-2 ground photons are sparse.
 \item \textbf{Validate all NepalDTM releases} at a scale ICESat-2 cannot.
 \end{itemize}
 
-\section{Data and code availability}
+\section{Data and code availability}\label{sec:data}
 \begin{sloppypar}
 Code: \url{https://github.com/achyut/NepalDTM}, branch \texttt{g}, folder \texttt{code/g/}: error model
 (\texttt{error\_model.py}), training patches (\texttt{make\_patches.py}), model and training (\texttt{g\_model.py}),
@@ -465,10 +466,14 @@ inference (\texttt{g\_apply.py}, \texttt{g\_region.py}, \texttt{g\_tiles.py}), s
 model comparison (\texttt{g\_compare.py}) and photon tests (\texttt{g\_photon\_limits.py}).
 \end{sloppypar} Input model M: NepalDTM v2~\citep{paudel2026nepaldtmv2}. The experiments here used v2.0; the national 1~m generation uses the released v2.1 data
 \url{https://doi.org/10.5281/zenodo.24483836}~\citep{paudel2026nepaldtmv21data}, which removes rings left by the
-Copernicus gap fill and lowers the held-out photon RMSE from 5.26 to 5.12~m. G test tiles:
-\url{https://nepaldtm.achyutpdl.com/map?v=g}. G data and model: \url{https://doi.org/10.5281/zenodo.24838009}~\citep{paudel2026nepaldtmgdata}:
-the 1~m tiles of every province as Cloud Optimized GeoTIFF, the weights \texttt{ema\_150000.pt} with a model card,
-and a tile index. Release packaging: \texttt{g\_release.py}.
+Copernicus gap fill and lowers the held-out photon RMSE from 5.26 to 5.12~m. Viewer:
+\url{https://nepaldtm.achyutpdl.com/map?v=g}. G model and index: \url{https://doi.org/10.5281/zenodo.24838009}~\citep{paudel2026nepaldtmgdata}:
+the weights \texttt{ema\_150000.pt} with a model card and checksum, the tile index \texttt{tiles.csv} and a
+national VRT. G tiles: the 1{,}891 tiles of 1~m (217~GB, too large for the archive), as Cloud Optimized GeoTIFF
+with LERC compression, at \url{https://nepaldtm.achyutpdl.com/data/g/<province>/G_rrr_ccc.tif}, each listed with
+its URL in \url{https://nepaldtm.achyutpdl.com/data/g/tiles.csv}; all of Nepal reads as one raster through
+\url{https://nepaldtm.achyutpdl.com/data/g/NepalDTM_G_1m.vrt}, and the server answers byte ranges, so GDAL and
+QGIS read any area in place. Index: \texttt{g\_index.py}.
 
 \FloatBarrier
 \bibliographystyle{plainnat}

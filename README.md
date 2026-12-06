@@ -41,12 +41,16 @@ On held-out lidar the 1 m RMSE is 1.250 m against 1.294 m for bicubic (3.4% lowe
 better (correlation 0.70 against 0.63). Against ICESat-2 photons G is 1-2% worse than v2, as any added detail is under
 the photons' few-metre horizontal error; the paper shows that even the true 1 m surface scores worse than bicubic there.
 
-- Data and model: Zenodo, [doi:10.5281/zenodo.24838009](https://doi.org/10.5281/zenodo.24838009) (1,891 tiles of
-  10 km zipped by province, COG at 1 m; weights `ema_150000.pt` with a model card)
+- Model and index: Zenodo, [doi:10.5281/zenodo.24838009](https://doi.org/10.5281/zenodo.24838009) (weights
+  `ema_150000.pt` with a model card, `tiles.csv`, national VRT)
+- Tiles (217 GB, 1,891 COGs of 10 km at 1 m): listed with their URLs in
+  https://nepaldtm.achyutpdl.com/data/g/tiles.csv; all of Nepal as one raster:
+  `gdalinfo /vsicurl/https://nepaldtm.achyutpdl.com/data/g/NepalDTM_G_1m.vrt` (byte ranges, so GDAL and QGIS read
+  any area in place; needs GDAL with LERC)
 - Paper: [`paper/g/paper_g.pdf`](paper/g/paper_g.pdf) (source [`paper/g/paper_g.tex`](paper/g/paper_g.tex))
 - Code: [`code/g/`](code/g); national run in Colab with [`colab/g_nepal_all_colab.ipynb`](colab/g_nepal_all_colab.ipynb),
-  map archives with [`colab/g_map_archives_colab.ipynb`](colab/g_map_archives_colab.ipynb), release with
-  [`colab/g_zenodo_colab.ipynb`](colab/g_zenodo_colab.ipynb)
+  map archives with [`colab/g_map_archives_colab.ipynb`](colab/g_map_archives_colab.ipynb), download index with
+  [`code/g/g_index.py`](code/g/g_index.py)
 - Map: https://nepaldtm.achyutpdl.com/map?v=g (all of Nepal, zooms 15 to 17)
 
 ## Results
