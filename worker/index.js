@@ -1,5 +1,5 @@
-// Serves the terrain tiles at /tiles/<v>/{z}/{x}/{y}.webp (v1.1, v2.1, g; the old v1 and v2 paths read 1.1 and 2.1), and everything
-// else from the built site.
+// Serves the terrain tiles at /tiles/<v>/{z}/{x}/{y}.webp (v1.1, v2.1, g; the old v1 and v2 paths read 1.1 and 2.1), the
+// NepalDTM-G 1 m GeoTIFFs at /data/g/, and everything else from the built site.
 //
 // The map used to read byte ranges out of the 3 GB PMTiles archive directly. Cloudflare will not hold ranges
 // of an object that size in its edge cache, so every tile travelled to R2 storage and came back in about
@@ -26,6 +26,40 @@ const TILE_PATH = /^\/tiles\/(?:(v1\.1|v2\.1|v2|gm|g)\/)?(\d+)\/(\d+)\/(\d+)\.we
 // interpolates from the zoom below).
 const G_FROM = 15;
 const IMMUTABLE = "public, max-age=31536000, immutable";
+// NepalDTM-G downloads from the private bucket: /data/g/<province>/G_rrr_ccc.tif (10 km COG; byte ranges, so
+// GDAL and QGIS can read it in place through /vsicurl/), /data/g/tiles.csv (every tile with its URL) and
+// /data/g/NepalDTM_G_1m.vrt (all of Nepal as one raster).
+const DATA_PATH = /^\/data\/g\/(?:(bagmati|koshi|madhesh|gandaki|lumbini|karnali|sudurpashchim)\/(G_\d{3}_\d{3}\.tif)|(tiles\.csv|NepalDTM_G_1m\.vrt))$/;
+
+// One "bytes=a-b", "bytes=a-" or "bytes=-n" range as an R2 range; null for none or a form R2 cannot serve.
+function byteRange(header) {
+  const m = /^bytes=(\d*)-(\d*)$/.exec(header ?? "");
+  if (!m || (m[1] === "" && m[2] === "")) return null;
+  if (m[1] === "") return { suffix: Number(m[2]) };
+  const offset = Number(m[1]);
+  return m[2] === "" ? { offset } : { offset, length: Number(m[2]) - offset + 1 };
+}
+
+async function gData(request, env, key) {
+  const head = request.method === "HEAD";
+  const range = byteRange(request.headers.get("range"));
+  const object = head ? await env.G1M.head(key) : await env.G1M.get(key, { range: range ?? undefined, onlyIf: request.headers });
+  if (!object) return new Response("Not found", { status: 404 });
+  const headers = new Headers({ "accept-ranges": "bytes", "access-control-allow-origin": "*",
+    "access-control-expose-headers": "content-range, content-length, etag", "cache-control": "public, max-age=86400" });
+  object.writeHttpMetadata(headers);
+  headers.set("etag", object.httpEtag);
+  if (head) {
+    headers.set("content-length", object.size);
+    return new Response(null, { headers });
+  }
+  if (!("body" in object)) return new Response(null, { status: 412, headers });
+  if (!range) return new Response(object.body, { headers });
+  const start = "suffix" in range ? Math.max(0, object.size - range.suffix) : range.offset;
+  const end = range.length === undefined ? object.size - 1 : Math.min(object.size - 1, start + range.length - 1);
+  headers.set("content-range", `bytes ${start}-${end}/${object.size}`);
+  return new Response(object.body, { status: 206, headers });
+}
 
 // One R2 object, read in ranges. The archive's own directories are small and the PMTiles client keeps them,
 // so most tile lookups cost a single range read.
@@ -88,10 +122,12 @@ export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
     const tile = TILE_PATH.exec(url.pathname);
-    if (!tile) return env.ASSETS.fetch(request);
+    const data = DATA_PATH.exec(url.pathname);
+    if (!tile && !data) return env.ASSETS.fetch(request);
     if (request.method !== "GET" && request.method !== "HEAD") {
       return new Response("Method not allowed", { status: 405, headers: { allow: "GET, HEAD" } });
     }
+    if (data) return gData(request, env, data[3] ?? `${data[1]}/tiles/${data[2]}`);
 
     const cache = caches.default;
     const hit = await cache.match(request);
